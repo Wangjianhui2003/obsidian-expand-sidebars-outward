@@ -1,0 +1,6 @@
+/* Keep the editor at its previous width until the native resize reaches Chromium. */
+.workspace-split.mod-root.expand-sidebars-outward-resizing {
+  min-width: var(--expand-sidebars-outward-width) !important;
+  max-width: var(--expand-sidebars-outward-width) !important;
+  margin-left: var(--expand-sidebars-outward-gap, 0px);
+}

@@ -1,0 +1,10 @@
+{
+  "id": "expand-sidebars-outward",
+  "name": "Expand Sidebars Outward",
+  "version": "1.0.1",
+  "minAppVersion": "1.5.0",
+  "description": "Resize the window when you open or close the left or right sidebar to keep your editor width and text position stable.",
+  "author": "Wangjianhui2003",
+  "authorUrl": "https://github.com/Wangjianhui2003",
+  "isDesktopOnly": true
+}
