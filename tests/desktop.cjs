@@ -76,7 +76,8 @@ async function run() {
       child.kill();
       await exit;
     }
-    fs.rmSync(dir, { recursive: true, force: true });
+    // Electron helpers may still hold profile files briefly on Windows.
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 6, retryDelay: 100 });
   }
 }
 
@@ -164,12 +165,22 @@ async function test(p) {
     test.frames = [];
     test.dockObserver = new ResizeObserver(() => {
       const { win, root, l, r } = test;
-      test.frames.push({
+      // ResizeObserver sees the layout before paint. Pair that layout with
+      // the actual window origin after the queued move, before the next paint.
+      const lineLeft = root.querySelector(".cm-line").getBoundingClientRect().left;
+      const frame = {
         windowX: win.getBounds().x,
-        x: win.getBounds().x + root.querySelector(".cm-line").getBoundingClientRect().left,
         left: l.containerEl.getBoundingClientRect().width,
         right: r.containerEl.getBoundingClientRect().width,
-      });
+      };
+      test.frames.push(frame);
+      if (app.plugins.plugins["expand-sidebars-outward"].pendingMove) {
+        requestAnimationFrame(() => {
+          frame.x = win.getBounds().x + lineLeft;
+        });
+      } else {
+        frame.x = frame.windowX + lineLeft;
+      }
     });
     test.dockObserver.observe(test.l.containerEl);
     test.dockObserver.observe(test.r.containerEl);
@@ -284,7 +295,40 @@ async function test(p) {
   await p.evaluate(() => document.exitFullscreen());
   await pause(450);
   console.log("PASS document fullscreen");
-  await p.evaluate(() => app.plugins.disablePlugin("expand-sidebars-outward"));
+  if (process.platform === "win32") {
+    await place(510, 900);
+    const queued = await p.evaluate(async () => {
+      const plugin = app.plugins.plugins["expand-sidebars-outward"];
+      test.l.expand();
+      await Promise.resolve();
+      const pending = !!plugin.pendingMove;
+      test.win.setBounds({ ...test.win.getBounds(), x: 530 });
+      return pending;
+    });
+    assert(queued, "Expected a deferred left-edge move");
+    await pause(350);
+    const manual = await snap();
+    assert.equal(manual.x, 530);
+    assert.equal(manual.w, 900);
+    assert.equal(manual.locked, false);
+    console.log("PASS manual move supersedes queued resize");
+    await toggle("left");
+    await place(510, 900);
+    await p.evaluate(async () => {
+      test.l.expand();
+      await Promise.resolve();
+      await app.plugins.disablePlugin("expand-sidebars-outward");
+    });
+    await pause(350);
+    const unloaded = await snap();
+    assert.equal(unloaded.x, 510);
+    assert.equal(unloaded.w, 900);
+    assert.equal(unloaded.locked, false);
+    await toggle("left");
+    console.log("PASS unload cancels queued resize");
+  } else {
+    await p.evaluate(() => app.plugins.disablePlugin("expand-sidebars-outward"));
+  }
   await pause();
   const prev = await snap();
   const after = await toggle("left");

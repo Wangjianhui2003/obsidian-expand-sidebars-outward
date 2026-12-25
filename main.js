@@ -109,6 +109,9 @@ class ExpandSidebarsOutward extends Plugin {
           return;
         }
 
+        // A second toggle can arrive before the queued move. Its baseline
+        // must include the space we've already reserved in the layout.
+        if (this.pendingMove) this.commitMove();
         const bounds = win.getBounds();
         const sides = changed.map((toggle, i) => toggle || this.motion?.sides[i]);
         const motion = {
@@ -133,10 +136,7 @@ class ExpandSidebarsOutward extends Plugin {
           this.checkDocks();
           if (this.motion !== motion) return;
           this.motion = null;
-          if (this.release) {
-            this.view.addEventListener("resize", this.release, { once: true });
-            this.timer = this.view.setTimeout(this.release, 80);
-          }
+          if (!this.pendingMove) this.waitForResize();
         });
       }
 
@@ -161,7 +161,13 @@ class ExpandSidebarsOutward extends Plugin {
       this.previous = planBounds(bounds, area, minimum, deltas[0], deltas[1], this.previous);
       const { target } = this.previous;
       if (target.x !== bounds.x || target.width !== bounds.width) {
-        win.setBounds(target, false);
+        if (this.pendingMove) {
+          this.pendingMove.target = target;
+        } else if (motion.reserved !== undefined && target.x !== bounds.x && this.release) {
+          this.queueMove(bounds, target);
+        } else {
+          win.setBounds(target, false);
+        }
         this.motion.bounds = target;
       }
     } catch (error) {
@@ -173,6 +179,63 @@ class ExpandSidebarsOutward extends Plugin {
     }
   }
 
+  // Move as close to paint as possible. Growing needs the wider viewport
+  // before paint or the right side gets clipped. Shrinking can use the old
+  // viewport to paint the narrower layout before moving the native window.
+  queueMove(bounds, target) {
+    const move = { bounds, target };
+    this.pendingMove = move;
+    // A toggle may itself run inside rAF. A fresh observer gets an initial
+    // notification at layout even if the editor's locked width hasn't changed.
+    move.observer = new ResizeObserver(() => {
+      move.observer.disconnect();
+      const apply = () => {
+        if (this.pendingMove !== move) return;
+        try {
+          this.commitMove();
+          if (!this.motion) this.waitForResize();
+        } catch (error) {
+          this.releaseWidth();
+          this.previous = null;
+          this.reportError(error);
+        }
+      };
+      if (move.target.width < bounds.width) {
+        move.timer = this.view.setTimeout(apply, 0);
+      } else {
+        apply();
+      }
+    });
+    move.observer.observe(this.root);
+  }
+
+  cancelMove() {
+    if (!this.pendingMove) return;
+    this.pendingMove.observer.disconnect();
+    this.view.clearTimeout(this.pendingMove.timer);
+    this.pendingMove = null;
+  }
+
+  commitMove() {
+    const { bounds, target } = this.pendingMove;
+    this.cancelMove();
+    const win = this.win;
+    const current = win.getBounds();
+    if (current.x !== bounds.x || current.y !== bounds.y ||
+        current.width !== bounds.width || current.height !== bounds.height) {
+      this.previous = null;
+      this.releaseWidth();
+      return;
+    }
+    win.setBounds(target, false);
+  }
+
+  waitForResize() {
+    if (!this.release) return;
+    this.view.addEventListener("resize", this.release, { once: true });
+    this.timer = this.view.setTimeout(this.release, 80);
+  }
+
   holdWidth() {
     this.releaseWidth();
     if (this.editorWidth <= 0) return;
@@ -182,6 +245,7 @@ class ExpandSidebarsOutward extends Plugin {
   }
 
   releaseWidth() {
+    this.cancelMove();
     this.motion = null;
     if (!this.release) return;
     this.view.clearTimeout(this.timer);
